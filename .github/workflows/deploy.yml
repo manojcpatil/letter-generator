@@ -1,0 +1,61 @@
+name: CI & Deploy
+
+on:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        php: [ '8.1', '8.2' ]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: mbstring, xml, gd, json, mbstring
+          ini-values: memory_limit=512M
+
+      - name: Validate composer.json
+        run: composer validate --no-check-publish
+
+      - name: Install dependencies
+        run: composer install --no-progress --no-suggest --prefer-dist --optimize-autoloader
+
+      - name: Run basic static checks (optional)
+        run: |
+          # add linters or tests here, e.g. php -l or phpunit
+          php -v
+
+      - name: Prepare artifact
+        run: |
+          mkdir -p build
+          rsync -a --exclude 'vendor' --exclude '.git' --exclude 'storage/pdfs' --exclude 'storage/tmp' ./ build/
+          cp -a vendor build/vendor
+
+      - name: Add SSH key
+        uses: webfactory/ssh-agent@v0.8.1
+        with:
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+
+      - name: Create remote directory
+        run: ssh -o StrictHostKeyChecking=no ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }} "mkdir -p ${{ secrets.DEPLOY_PATH }} && chmod 755 ${{ secrets.DEPLOY_PATH }}"
+
+      - name: Sync files to server (rsync)
+        run: |
+          rsync -avz --delete -e "ssh -o StrictHostKeyChecking=no" build/ ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}:${{ secrets.DEPLOY_PATH }}
+
+      - name: Run remote post-deploy tasks
+        run: |
+          ssh -o StrictHostKeyChecking=no ${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }} <<'SSH'
+            cd "${{ secrets.DEPLOY_PATH }}" || exit 1
+            # install composer on server if needed: composer install --no-dev --optimize-autoloader
+            mkdir -p storage/pdfs storage/tmp
+            chmod -R 770 storage
+            # if you need migrations or permission tweaks, do them here
+          SSH

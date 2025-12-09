@@ -1,0 +1,9 @@
+/vendor/
+/storage/pdfs/
+/storage/tmp/
+/.env
+/.idea
+/.vscode
+*.log
+node_modules/
+.DS_Store
